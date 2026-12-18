@@ -1,0 +1,39 @@
+name: nightly-regression
+
+# One run, one regression job per team. teamGamma is split into two shards to exercise the merge path.
+
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+    inputs:
+      all_green:
+        description: Make the deliberately failing test pass.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  nightly:
+    name: ${{ matrix.team }}
+    strategy:
+      fail-fast: false
+      matrix:
+        team:
+          - teamAlpha
+          - teamBeta
+          - teamGamma
+        include:
+          - team: teamGamma
+            shards: '[1,2]'
+            shard_count: '2'
+    uses: ./.github/workflows/regression.yml
+    with:
+      environment: demo
+      grep: '@${{ matrix.team }}.Regression'
+      report_name: ${{ matrix.team }}
+      shards: ${{ matrix.shards || '[1]' }}
+      shard_count: ${{ matrix.shard_count || '1' }}
+      all_green: ${{ inputs.all_green || false }}

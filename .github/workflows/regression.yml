@@ -1,0 +1,124 @@
+name: regression
+
+# Reusable, optionally sharded regression run for one team. nightly.yml calls it once per team.
+# It can also be started by hand from the Actions tab.
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: Target environment label.
+        required: false
+        type: string
+        default: demo
+      grep:
+        description: Playwright tag filter, for example @teamAlpha.Regression.
+        required: false
+        type: string
+        default: '\.Regression'
+      report_name:
+        description: Name of the run's reports (the team). Keep it unique per team.
+        required: false
+        type: string
+        default: regression
+      shards:
+        description: JSON array of shard indexes, for example [1,2].
+        required: false
+        type: string
+        default: '[1]'
+      shard_count:
+        description: Denominator for --shard=i/N. Must match the length of shards.
+        required: false
+        type: string
+        default: '1'
+      all_green:
+        description: Make the deliberately failing test pass.
+        required: false
+        type: boolean
+        default: false
+      retention_days:
+        description: Artifact retention in days.
+        required: false
+        type: string
+        default: '5'
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment label.
+        type: string
+        default: demo
+      grep:
+        description: Playwright tag filter, for example @teamAlpha.Regression.
+        type: string
+        default: '\.Regression'
+      all_green:
+        description: Make the deliberately failing test pass.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    name: ${{ inputs.report_name || 'regression' }} shard ${{ matrix.shardIndex }}/${{ inputs.shard_count || '1' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shardIndex: ${{ fromJSON(inputs.shards || '[1]') }}
+    env:
+      CI: true
+      DEMO_ALL_GREEN: ${{ inputs.all_green && '1' || '' }}
+      PW_BLOB: ${{ (inputs.shard_count || '1') != '1' && '1' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+
+      - name: Run tests
+        id: run
+        env:
+          GREP: ${{ inputs.grep }}
+          SHARD: ${{ matrix.shardIndex }}/${{ inputs.shard_count || '1' }}
+        run: npx playwright test --grep "$GREP" --shard="$SHARD" --pass-with-no-tests
+
+      # The steps below run after a failed test step too, so a red run still publishes its reports.
+      - name: Upload HTML report
+        if: ${{ !cancelled() && (inputs.shard_count || '1') == '1' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-${{ inputs.report_name || 'regression' }}
+          path: playwright-report
+          retention-days: ${{ fromJSON(inputs.retention_days || '5') }}
+          if-no-files-found: error
+
+      - name: Publish results (single shard)
+        if: ${{ !cancelled() && (inputs.shard_count || '1') == '1' }}
+        uses: ./.github/actions/publish-test-results
+        with:
+          results-file: test-results-json/results.json
+          artifact-name: ${{ inputs.report_name || 'regression' }}
+          category: regression
+          team: ${{ inputs.report_name || 'regression' }}
+          environment: ${{ inputs.environment || 'demo' }}
+          retention-days: ${{ inputs.retention_days || '5' }}
+
+      - name: Upload blob report (sharded)
+        if: ${{ !cancelled() && (inputs.shard_count || '1') != '1' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: blob-report-${{ inputs.report_name || 'regression' }}-${{ matrix.shardIndex }}
+          path: blob-report
+          retention-days: ${{ fromJSON(inputs.retention_days || '5') }}
+          if-no-files-found: error
+
+  publish:
+    needs: regression
+    if: ${{ !cancelled() && (inputs.shard_count || '1') != '1' }}
+    uses: ./.github/workflows/publish-report.yml
+    with:
+      report_name: ${{ inputs.report_name || 'regression' }}
+      environment: ${{ inputs.environment || 'demo' }}
+      shard_count: ${{ inputs.shard_count || '1' }}
+      retention_days: ${{ inputs.retention_days || '5' }}

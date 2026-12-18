@@ -1,0 +1,83 @@
+name: publish-report
+
+# Merges the shard reports of one team into one HTML report and one JSON results file.
+
+on:
+  workflow_call:
+    inputs:
+      report_name:
+        required: true
+        type: string
+      environment:
+        required: true
+        type: string
+      shard_count:
+        description: How many shards the run was split into.
+        required: true
+        type: string
+      retention_days:
+        required: false
+        type: string
+        default: '5'
+
+permissions:
+  contents: read
+
+jobs:
+  merge:
+    name: merge ${{ inputs.report_name }} reports
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+
+      - name: Download shard reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: blob-report-${{ inputs.report_name }}-*
+          path: all-blob-reports
+          merge-multiple: true
+
+      - name: Check that every shard arrived
+        id: shards
+        env:
+          EXPECTED: ${{ inputs.shard_count }}
+        run: |
+          received=$(find all-blob-reports -name '*.zip' | wc -l | tr -d ' ')
+          echo "received=$received" >> "$GITHUB_OUTPUT"
+          if [ "$received" -eq 0 ]; then
+            echo "::error::No shard reports were uploaded, so there is nothing to merge."
+            exit 1
+          fi
+          if [ "$received" -lt "$EXPECTED" ]; then
+            echo "::warning::Only $received of $EXPECTED shard reports arrived. The merged results are incomplete."
+            echo "Only $received of $EXPECTED shard reports arrived. The merged results are incomplete." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Merge into HTML and JSON
+        run: |
+          npx playwright merge-reports --reporter=html ./all-blob-reports
+          mkdir -p merged-results
+          PLAYWRIGHT_JSON_OUTPUT_FILE=merged-results/results.json \
+            npx playwright merge-reports --reporter=json ./all-blob-reports
+
+      - name: Upload merged HTML report
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-${{ inputs.report_name }}
+          path: playwright-report
+          retention-days: ${{ fromJSON(inputs.retention_days) }}
+          if-no-files-found: error
+
+      - name: Publish results
+        uses: ./.github/actions/publish-test-results
+        with:
+          results-file: merged-results/results.json
+          artifact-name: ${{ inputs.report_name }}
+          category: regression
+          team: ${{ inputs.report_name }}
+          environment: ${{ inputs.environment }}
+          shards-expected: ${{ inputs.shard_count }}
+          shards-received: ${{ steps.shards.outputs.received }}
+          retention-days: ${{ inputs.retention_days }}

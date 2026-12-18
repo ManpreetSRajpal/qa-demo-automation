@@ -1,0 +1,59 @@
+name: smoke
+
+# Runs the "@<serviceName>.Smoke" tests. Called by the hub's deploy workflow after a service deploys.
+# No matching tests is a pass, as in a service that has no smoke tests yet.
+
+on:
+  workflow_call:
+    inputs:
+      serviceName:
+        description: Service that was deployed. Tests must be tagged @<serviceName>.Smoke.
+        required: true
+        type: string
+      environment:
+        description: Target environment label.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: smoke @${{ inputs.serviceName }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CI: true
+    steps:
+      # This workflow is called from other repositories, and a plain checkout would fetch the caller's code.
+      # So name this repository explicitly (it must be public, or this step needs a token).
+      - uses: actions/checkout@v4
+        with:
+          repository: YOUR_GITHUB_USERNAME/qa-demo-automation
+          ref: main
+      - uses: ./.github/actions/setup
+
+      - name: Run smoke
+        env:
+          SERVICE_NAME: ${{ inputs.serviceName }}
+        run: npx playwright test --grep "@${SERVICE_NAME}\.Smoke" --pass-with-no-tests
+
+      - name: Upload HTML report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-report-${{ inputs.serviceName }}-${{ inputs.environment }}
+          path: playwright-report
+          retention-days: 5
+          if-no-files-found: error
+
+      - name: Publish results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/publish-test-results
+        with:
+          results-file: test-results-json/results.json
+          artifact-name: smoke-${{ inputs.serviceName }}-${{ inputs.environment }}
+          category: smoke
+          service: ${{ inputs.serviceName }}
+          environment: ${{ inputs.environment }}

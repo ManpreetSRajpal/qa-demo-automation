@@ -1,0 +1,90 @@
+name: publish-test-results
+description: >
+  Uploads a Playwright JSON results file together with a small metadata.json (which run, which team or service,
+  which environment) as one artifact, so a consumer does not have to guess any of it from names.
+
+inputs:
+  results-file:
+    description: Path to the Playwright JSON results file.
+    required: true
+  artifact-name:
+    description: Name part of the artifact. The attempt number is appended, so re-runs never collide.
+    required: true
+  category:
+    description: regression, smoke or pr-validation.
+    required: true
+  team:
+    description: Team name for regression runs. Leave empty otherwise.
+    required: false
+    default: ''
+  service:
+    description: Service name for smoke runs. Leave empty otherwise.
+    required: false
+    default: ''
+  environment:
+    description: Target environment.
+    required: true
+  shards-expected:
+    description: How many shards the run was split into.
+    required: false
+    default: '1'
+  shards-received:
+    description: How many shard reports were actually merged.
+    required: false
+    default: '1'
+  retention-days:
+    description: Artifact retention in days.
+    required: false
+    default: '5'
+
+runs:
+  using: composite
+  steps:
+    - name: Write metadata
+      shell: bash
+      env:
+        RESULTS_FILE: ${{ inputs.results-file }}
+        CATEGORY: ${{ inputs.category }}
+        TEAM: ${{ inputs.team }}
+        SERVICE: ${{ inputs.service }}
+        ENVIRONMENT: ${{ inputs.environment }}
+        SHARDS_EXPECTED: ${{ inputs.shards-expected }}
+        SHARDS_RECEIVED: ${{ inputs.shards-received }}
+      run: |
+        set -euo pipefail
+        mkdir -p published-results
+        cp "$RESULTS_FILE" published-results/results.json
+        jq -n \
+          --arg repository "$GITHUB_REPOSITORY" \
+          --argjson runId "$GITHUB_RUN_ID" \
+          --argjson runAttempt "$GITHUB_RUN_ATTEMPT" \
+          --arg category "$CATEGORY" \
+          --arg team "$TEAM" \
+          --arg service "$SERVICE" \
+          --arg environment "$ENVIRONMENT" \
+          --arg sha "$GITHUB_SHA" \
+          --arg ref "$GITHUB_REF_NAME" \
+          --argjson shardsExpected "$SHARDS_EXPECTED" \
+          --argjson shardsReceived "$SHARDS_RECEIVED" \
+          '{
+            repository: $repository,
+            runId: $runId,
+            runAttempt: $runAttempt,
+            workflowCategory: $category,
+            team: (if $team == "" then null else $team end),
+            service: (if $service == "" then null else $service end),
+            environment: $environment,
+            sha: $sha,
+            ref: $ref,
+            shardsExpected: $shardsExpected,
+            shardsReceived: $shardsReceived
+          }' > published-results/metadata.json
+        cat published-results/metadata.json
+
+    - name: Upload results and metadata
+      uses: actions/upload-artifact@v4
+      with:
+        name: test-results-${{ inputs.artifact-name }}-${{ github.run_attempt }}
+        path: published-results
+        retention-days: ${{ inputs.retention-days }}
+        if-no-files-found: error

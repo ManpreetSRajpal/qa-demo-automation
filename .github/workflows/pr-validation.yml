@@ -1,0 +1,56 @@
+name: pr-validation
+
+# Type check, then the smoke tests, on every pull request. Can also be started by hand to produce a run.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - run: npm run typecheck
+
+  smoke:
+    name: smoke
+    needs: quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CI: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+
+      - name: Run smoke
+        run: npx playwright test --grep '\.Smoke' --pass-with-no-tests
+
+      - name: Upload HTML report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-smoke-report
+          path: playwright-report
+          retention-days: 5
+          if-no-files-found: error
+
+      - name: Publish results
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/publish-test-results
+        with:
+          results-file: test-results-json/results.json
+          artifact-name: pr-validation
+          category: pr-validation
+          environment: demo
