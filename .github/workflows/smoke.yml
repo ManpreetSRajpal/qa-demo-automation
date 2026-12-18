@@ -30,7 +30,7 @@ jobs:
       # So name this repository explicitly (it must be public, or this step needs a token).
       - uses: actions/checkout@v4
         with:
-          repository: YOUR_GITHUB_USERNAME/qa-demo-automation
+          repository: ManpreetSRajpal/qa-demo-automation
           ref: main
       - uses: ./.github/actions/setup
 
